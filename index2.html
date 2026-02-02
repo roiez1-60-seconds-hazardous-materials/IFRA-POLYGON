@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מערכת פריסת תחנות כב"ה</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;600&display=swap" rel="stylesheet">
+
+    <style>
+        :root { --primary: #e74c3c; --accent: #3498db; --glass-bg: rgba(255, 255, 255, 0.9); --text: #2c3e50; }
+        body { margin: 0; padding: 0; font-family: 'Rubik', sans-serif; overflow: hidden; }
+        #map { height: 100vh; width: 100%; z-index: 1; }
+        
+        .sidebar {
+            position: absolute; top: 20px; right: 20px; width: 340px;
+            background: var(--glass-bg); backdrop-filter: blur(12px);
+            border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            z-index: 1000; padding: 20px; max-height: 92vh; overflow-y: auto;
+        }
+
+        h2.main-title { color: var(--primary); font-size: 1.4rem; margin: 0 0 20px 0; text-align: center; border-bottom: 2px solid var(--primary); padding-bottom: 10px; }
+        .section { margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid rgba(0,0,0,0.1); }
+        h3 { margin-top: 0; font-size: 1.1rem; color: var(--text); display: flex; align-items: center; gap: 8px; }
+        
+        label { display: block; font-size: 0.85rem; font-weight: 600; margin-top: 12px; color: var(--text); }
+        select, input, button { width: 100%; padding: 10px; margin-top: 5px; border-radius: 8px; border: 1px solid #ccc; font-family: 'Rubik'; font-size: 0.9rem; }
+        
+        .traffic-explanation { 
+            background: #f8f9fa; border-right: 4px solid var(--accent); 
+            padding: 10px; margin-top: 10px; font-size: 0.8rem; color: #555; line-height: 1.4;
+        }
+
+        .btn-calc { background: var(--primary); color: white; border: none; font-weight: 600; cursor: pointer; transition: 0.3s; margin-top: 15px; }
+        .btn-calc:hover { background: #c0392b; transform: scale(1.02); }
+
+        .rank-card {
+            background: white; border-right: 5px solid var(--accent);
+            padding: 12px; margin-top: 10px; border-radius: 6px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+        }
+        .rank-details { font-size: 0.85rem; color: #7f8c8d; margin-top: 4px; }
+
+        .poly-item {
+            display: flex; justify-content: space-between; align-items: center;
+            background: #fff; padding: 8px 12px; border-radius: 8px; margin-top: 5px;
+            border-right: 4px solid; font-size: 0.85rem; box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+
+        .loader { display: none; text-align: center; color: var(--primary); margin: 10px 0; }
+        
+        .map-selector { position: absolute; bottom: 30px; left: 20px; z-index: 1000; background: white; border-radius: 10px; padding: 5px; display: flex; gap: 5px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        .map-selector button { width: auto; padding: 8px 15px; border: none; background: none; cursor: pointer; border-radius: 7px; font-weight: 600; }
+        .map-selector button.active { background: var(--primary); color: white; }
+    </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div class="sidebar">
+    <h2 class="main-title">מערכת פריסת תחנות כב"ה</h2>
+
+    <div class="section">
+        <h3><i class="fas fa-draw-polygon"></i> ייצר פוליגון כיסוי</h3>
+        
+        <label>בחר תחנה (או הקלד שם):</label>
+        <select id="stationSelect">
+            <option value="">---</option>
+        </select>
+
+        <label>זמן הגעה מבוקש: <span id="timeVal">8</span> דקות</label>
+        <input type="range" id="timeRange" min="2" max="60" value="8" oninput="document.getElementById('timeVal').innerText=this.value">
+
+        <label>תרחיש עומס תנועה:</label>
+        <select id="trafficFactor" onchange="updateTrafficDesc()">
+            <option value="1.0">זרימה חופשית (1.0)</option>
+            <option value="0.8">עומס בינוני (0.8)</option>
+            <option value="0.5">עומס כבד (0.5)</option>
+        </select>
+        
+        <div id="trafficDesc" class="traffic-explanation">
+            <b>זרימה חופשית:</b> חישוב לפי מהירות נסיעה מקסימלית מותרת. מתאים לשעות הלילה או כבישים פתוחים.
+        </div>
+
+        <label>צבע תצוגה:</label>
+        <input type="color" id="polyColor" value="#e74c3c">
+        
+        <button class="btn-calc" onclick="addIsochrone()">הצג טווח כיסוי</button>
+    </div>
+
+    <div class="section">
+        <h3><i class="fas fa-star"></i> 3 תחנות אופטימליות לאירוע</h3>
+        <div id="optimalStations">
+            <p style="text-align:center; font-size:0.85rem; color:#95a5a6;">לחץ על המפה לסימון מיקום אירוע</p>
+        </div>
+        <div id="loader" class="loader"><i class="fas fa-spinner fa-spin"></i> מחשב נתיבים...</div>
+    </div>
+
+    <div class="section" style="border-bottom:none;">
+        <h3><i class="fas fa-layer-group"></i> פוליגונים פעילים</h3>
+        <div id="polyList"></div>
+        <button onclick="resetSystem()" style="background:#ecf0f1; color:#c0392b; margin-top:15px; border:1px solid #ccc; cursor:pointer; font-weight:600;">נקה הכל ואפס מערכת</button>
+    </div>
+</div>
+
+<div class="map-selector">
+    <button id="btn-street" class="active" onclick="changeMap('street')">מפה</button>
+    <button id="btn-sat" onclick="changeMap('sat')">לוויין</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    const ORS_KEY = 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6ImYwOWNlNTVkODQ0NTRkYjI5YWZlYjIzMzY1NjVkMWQxIiwiaCI6Im11cm11cjY0In0=';
+    
+    const stations = [
+  {name: "גליל גולן (ק. שמונה)", lat: 33.2078, lng: 35.5811},
+  {name: "קצרין", lat: 32.9922, lng: 35.6922},
+  {name: "מסעדה", lat: 33.2267, lng: 35.7589},
+  {name: "בני יהודה", lat: 32.7938, lng: 35.6883},
+  {name: "חצור הגלילית", lat: 32.9841, lng: 35.5461},
+  {name: "צפת", lat: 32.9646, lng: 35.4944},
+  {name: "גליל מרכזי (כרמיאל)", lat: 32.9135, lng: 35.2952},
+  {name: "תרדיון", lat: 32.8681, lng: 35.2505},
+  {name: "טמרה", lat: 32.8533, lng: 35.1972},
+  {name: "שפרעם", lat: 32.8055, lng: 35.1722},
+  {name: "מעלות תרשיחא", lat: 33.0117, lng: 35.2678},
+  {name: "עראבה", lat: 32.8544, lng: 35.3347},
+  {name: "בית ג'אן", lat: 32.9644, lng: 35.3814},
+  {name: "טבריה", lat: 32.7897, lng: 35.5247},
+  {name: "צלמון", lat: 32.8875, lng: 35.4053},
+  {name: "כדורי", lat: 32.7042, lng: 35.3992},
+  {name: "צמח", lat: 32.7058, lng: 35.5861},
+  {name: "ימה", lat: 32.7114, lng: 35.5786},
+  {name: "נוף הגליל", lat: 32.7111, lng: 35.3131},
+  {name: "ציפורית", lat: 32.7558, lng: 35.3283},
+  {name: "מגדל העמק", lat: 32.6739, lng: 35.2411},
+  {name: "נצרת", lat: 32.6996, lng: 35.3035},
+  {name: "עילוט", lat: 32.7183, lng: 35.2681},
+  {name: "עפולה", lat: 32.6084, lng: 35.2892},
+  {name: "יוקנעם", lat: 32.6617, lng: 35.1114},
+  {name: "בית שאן", lat: 32.4975, lng: 35.4986},
+  {name: "זבולון (עכו)", lat: 32.9231, lng: 35.0886},
+  {name: "נהריה", lat: 33.0044, lng: 35.0978},
+  {name: "ג'וליס", lat: 32.9431, lng: 35.1878},
+  {name: "חדרה", lat: 32.4344, lng: 34.9192},
+  {name: "אום אל פאחם", lat: 32.5161, lng: 35.1528},
+  {name: "באקה אל גרבייה", lat: 32.4239, lng: 35.0411},
+  {name: "זכרון יעקב", lat: 32.5731, lng: 34.9525},
+  {name: "מושב מי עמי", lat: 32.5028, lng: 35.1106},
+  {name: "אור עקיבא", lat: 32.4917, lng: 34.9167},
+  {name: "גבעת אולגה", lat: 32.4414, lng: 34.8778},
+  {name: "חריש", lat: 32.4539, lng: 35.0442},
+  {name: "חלץ (חיפה)", lat: 32.7942, lng: 34.9892},
+  {name: "מערב", lat: 32.8256, lng: 34.9664},
+  {name: "כרמל", lat: 32.7958, lng: 34.9814},
+  {name: "טירת כרמל", lat: 32.7631, lng: 34.9708},
+  {name: "עוספיה", lat: 32.7231, lng: 35.0514},
+  {name: "פארק הכרמל", lat: 32.7258, lng: 35.0083},
+  {name: "קריות (קריית ביאליק)", lat: 32.8336, lng: 35.0786},
+  {name: "המפרץ", lat: 32.8017, lng: 35.0422},
+  {name: "נשר", lat: 32.7667, lng: 35.0436},
+  {name: "קריית טבעון", lat: 32.7114, lng: 35.1231},
+  {name: "בני ברק", lat: 32.0831, lng: 34.8314},
+  {name: "קריית אונו", lat: 32.0619, lng: 34.8569},
+  {name: "הרצליה", lat: 32.1644, lng: 34.8453},
+  {name: "רמת השרון", lat: 32.1389, lng: 34.8408},
+  {name: "חולון", lat: 32.0158, lng: 34.7875},
+  {name: "בת ים", lat: 32.0125, lng: 34.7600},
+  {name: "רמת גן", lat: 32.0783, lng: 34.8144},
+  {name: "גבעתיים", lat: 32.0722, lng: 34.8094},
+  {name: "בורסה", lat: 32.0847, lng: 34.8039},
+  {name: "תל אביב", lat: 32.0747, lng: 34.7842},
+  {name: "יפו", lat: 32.0506, lng: 34.7658},
+  {name: "אלון", lat: 32.0681, lng: 34.7939},
+  {name: "עתידים", lat: 32.1156, lng: 34.8383},
+  {name: "שרונה", lat: 32.0717, lng: 34.7869},
+  {name: "איילון (רמלה)", lat: 31.9281, lng: 34.8622},
+  {name: "מודיעין", lat: 31.8925, lng: 35.0117},
+  {name: "שוהם", lat: 31.9472, lng: 34.9481},
+  {name: "באר יעקב", lat: 31.9408, lng: 34.8364},
+  {name: "השרון (כפר סבא)", lat: 32.1747, lng: 34.9067},
+  {name: "צור יגאל", lat: 32.2281, lng: 34.9856},
+  {name: "נתניה", lat: 32.3214, lng: 34.8531},
+  {name: "קדימה צורן", lat: 32.2789, lng: 34.9142},
+  {name: "יכון", lat: 32.3875, lng: 34.9453},
+  {name: "פתח תקווה", lat: 32.0872, lng: 34.8789},
+  {name: "ראש העין", lat: 32.1028, lng: 34.9575},
+  {name: "אלעד", lat: 32.0522, lng: 34.9508},
+  {name: "ראשון לציון", lat: 31.9692, lng: 34.8028},
+  {name: "ציון ב'", lat: 31.9622, lng: 34.8194},
+  {name: "רחובות", lat: 31.8947, lng: 34.8092},
+  {name: "יבנה", lat: 31.8617, lng: 34.7431},
+  {name: "גדרה", lat: 31.8156, lng: 34.7794},
+  {name: "בית שמש", lat: 31.7456, lng: 34.9867},
+  {name: "האלה", lat: 31.7061, lng: 34.9928},
+  {name: "רמת בית שמש", lat: 31.7147, lng: 34.9875},
+  {name: "מעוז (מבשרת ציון)", lat: 31.8031, lng: 35.1558},
+  {name: "נחשון", lat: 31.8317, lng: 34.9486},
+  {name: "הרים", lat: 31.7083, lng: 35.1058},
+  {name: "הבירה", lat: 31.7942, lng: 35.2153},
+  {name: "איתרי (מצודה)", lat: 31.7967, lng: 35.2103},
+  {name: "אורה (משואה)", lat: 31.7589, lng: 35.1633},
+  {name: "האומה", lat: 31.7869, lng: 35.2028},
+  {name: "פסגה", lat: 31.8286, lng: 35.2317},
+  {name: "לאום", lat: 31.7775, lng: 35.2039},
+  {name: "אגוז", lat: 31.7486, lng: 35.2361},
+  {name: "צור בהאר", lat: 31.7417, lng: 35.2417},
+  {name: "בית חנינא", lat: 31.8283, lng: 35.2253},
+  {name: "בנימין (מעלה אדומים)", lat: 31.7772, lng: 35.3006},
+  {name: "מתתיהו", lat: 31.9367, lng: 35.0353},
+  {name: "גבעת זאב", lat: 31.8603, lng: 35.1683},
+  {name: "עפרה", lat: 31.9511, lng: 35.2658},
+  {name: "יהודה (ביתר עילית)", lat: 31.7011, lng: 35.1186},
+  {name: "קריית ארבע", lat: 31.5283, lng: 35.1189},
+  {name: "גוש עציון", lat: 31.6567, lng: 35.1272},
+  {name: "שומרון (אריאל)", lat: 32.1064, lng: 35.1872},
+  {name: "קרני שומרון", lat: 32.1714, lng: 35.0931},
+  {name: "שקד", lat: 32.4844, lng: 35.1611},
+  {name: "אלקנה", lat: 32.1103, lng: 35.0353},
+  {name: "בקעת הירדן", lat: 32.0514, lng: 35.4578},
+  {name: "גב ההר", lat: 32.1783, lng: 35.3117},
+  {name: "אילת", lat: 29.5577, lng: 34.9519},
+  {name: "יטבתה", lat: 29.8931, lng: 35.0603},
+  {name: "תמנע (שד\"ת רמון)", lat: 29.7258, lng: 34.9961},
+  {name: "שחמון", lat: 29.5442, lng: 34.9317},
+  {name: "אשדוד", lat: 31.8044, lng: 34.6552},
+  {name: "קריית מלאכי", lat: 31.7331, lng: 34.7533},
+  {name: "גן יבנה", lat: 31.7853, lng: 34.7083},
+  {name: "עד הלום", lat: 31.7725, lng: 34.6653},
+  {name: "אשקלון", lat: 31.6689, lng: 34.5744},
+  {name: "קריית גת", lat: 31.6033, lng: 34.7636},
+  {name: "שדרות", lat: 31.5225, lng: 34.5956},
+  {name: "באר שבע", lat: 31.2444, lng: 34.7961},
+  {name: "נאות חובב", lat: 31.1336, lng: 34.7864},
+  {name: "מצפה רמון", lat: 30.6125, lng: 34.8028},
+  {name: "חולות", lat: 30.8933, lng: 34.4692},
+  {name: "חורה", lat: 31.2917, lng: 34.9333},
+  {name: "באר שבע מערב", lat: 31.2522, lng: 34.7547},
+  {name: "רהט", lat: 31.3931, lng: 34.7578},
+  {name: "דימונה", lat: 31.0694, lng: 35.0336},
+  {name: "ספיר", lat: 30.6067, lng: 35.1844},
+  {name: "תמר", lat: 31.4556, lng: 35.3933},
+  {name: "ערד", lat: 31.2586, lng: 35.2153},
+  {name: "ירוחם", lat: 30.9881, lng: 34.9283},
+  {name: "נתיבות", lat: 31.4172, lng: 34.5961},
+  {name: "אשכול", lat: 31.2294, lng: 34.4144},
+  {name: "אופקים", lat: 31.3147, lng: 34.6206}
+    ].sort((a,b) => a.name.localeCompare(b.name));
+
+    const maps = {
+        street: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'),
+        sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}')
+    };
+
+    const map = L.map('map', { center: [32.0853, 34.7818], zoom: 9, layers: [maps.street], zoomControl: false });
+    const polyGroup = L.layerGroup().addTo(map);
+    let eventMarker = null;
+
+    // אתחול דרופדאון
+    const select = document.getElementById('stationSelect');
+    stations.forEach((s, i) => {
+        select.add(new Option(s.name, i));
+        L.circleMarker([s.lat, s.lng], { radius: 6, color: '#e74c3c', fillOpacity: 0.8, weight: 2 }).addTo(map).bindPopup(`תחנת ${s.name}`);
+    });
+
+    function updateTrafficDesc() {
+        const val = document.getElementById('trafficFactor').value;
+        const desc = document.getElementById('trafficDesc');
+        if(val == "1.0") desc.innerHTML = "<b>זרימה חופשית:</b> חישוב לפי מהירות מקסימלית. מתאים ללילה או כבישים בינעירוניים פתוחים.";
+        else if(val == "0.8") desc.innerHTML = "<b>עומס בינוני:</b> הפחתה של 20% במהירות. מדמה תנועה עירונית רגילה או שעות עומס קלות.";
+        else desc.innerHTML = "<b>עומס כבד:</b> הפחתה של 50% במהירות. מדמה פקקי תנועה משמעותיים, גשם כבד או חסימות צירים.";
+    }
+
+    function changeMap(type) {
+        Object.values(maps).forEach(l => map.removeLayer(l));
+        maps[type].addTo(map);
+        document.querySelectorAll('.map-selector button').forEach(b => b.classList.remove('active'));
+        document.getElementById('btn-' + type).classList.add('active');
+    }
+
+    map.on('click', async (e) => {
+        if(eventMarker) map.removeLayer(eventMarker);
+        eventMarker = L.marker(e.latlng, { icon: L.icon({ iconUrl: 'https://cdn-icons-png.flaticon.com/512/564/564619.png', iconSize: [30, 30] }) }).addTo(map);
+        
+        document.getElementById('loader').style.display = 'block';
+        try {
+            const resp = await fetch(`https://api.openrouteservice.org/v2/matrix/driving-car`, {
+                method: 'POST',
+                headers: { 'Authorization': ORS_KEY, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    locations: [...stations.map(s => [s.lng, s.lat]), [e.latlng.lng, e.latlng.lat]],
+                    sources: Array.from({length: stations.length}, (_, i) => i),
+                    destinations: [stations.length],
+                    metrics: ["duration", "distance"]
+                })
+            });
+            const data = await resp.json();
+            const results = stations.map((s, i) => ({
+                name: s.name,
+                time: data.durations[i][0],
+                dist: data.distances[i][0]
+            })).filter(r => r.time !== null).sort((a,b) => a.time - b.time).slice(0, 3);
+            renderRanks(results);
+        } catch(err) { console.error(err); }
+        document.getElementById('loader').style.display = 'none';
+    });
+
+    function renderRanks(results) {
+        const div = document.getElementById('optimalStations');
+        div.innerHTML = results.map((r, i) => `
+            <div class="rank-card">
+                <b>${i+1}. תחנת ${r.name}</b>
+                <div class="rank-details">
+                    <i class="fas fa-clock"></i> ${Math.round(r.time/60)} דק' | <i class="fas fa-road"></i> ${(r.dist/1000).toFixed(1)} ק"מ
+                </div>
+            </div>
+        `).join('');
+    }
+
+    async function addIsochrone() {
+        if(!select.value) { alert("נא לבחור תחנה מהרשימה"); return; }
+        const s = stations[select.value];
+        const mins = document.getElementById('timeRange').value;
+        const factor = document.getElementById('trafficFactor').value;
+        const color = document.getElementById('polyColor').value;
+        
+        // חישוב הזמן המתואם - אם יש עומס (0.5), אנחנו צריכים פוליגון שמייצג פחות מרחק באותו זמן
+        const adjTime = (mins * 60) * factor;
+
+        try {
+            const resp = await fetch(`https://api.openrouteservice.org/v2/isochrones/driving-car`, {
+                method: 'POST',
+                headers: { 'Authorization': ORS_KEY, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ locations: [[s.lng, s.lat]], range: [adjTime], range_type: "time" })
+            });
+            const data = await resp.json();
+            const layer = L.geoJSON(data, { style: { color: color, fillOpacity: 0.35, weight: 2 } }).addTo(polyGroup);
+            
+            const id = L.stamp(layer);
+            const item = document.createElement('div');
+            item.className = 'poly-item';
+            item.style.borderRightColor = color;
+            item.id = 'poly-' + id;
+            item.innerHTML = `<span><b>${s.name}</b> (${mins} דק')</span> <i class="fas fa-times-circle" style="cursor:pointer; color:#e74c3c; font-size:1.1rem;" onclick="removeLayer(${id})"></i>`;
+            document.getElementById('polyList').prepend(item);
+            map.fitBounds(layer.getBounds());
+        } catch(e) { alert("שגיאה ביצירת הפוליגון. וודא חיבור לרשת."); }
+    }
+
+    function removeLayer(id) {
+        polyGroup.eachLayer(l => { if(L.stamp(l) == id) polyGroup.removeLayer(l); });
+        document.getElementById('poly-' + id).remove();
+    }
+
+    function resetSystem() {
+        polyGroup.clearLayers();
+        document.getElementById('polyList').innerHTML = '';
+        if(eventMarker) map.removeLayer(eventMarker);
+        document.getElementById('optimalStations').innerHTML = '<p style="text-align:center; font-size:0.85rem; color:#95a5a6;">לחץ על המפה לסימון מיקום אירוע</p>';
+        select.value = "";
+    }
+</script>
+</body>
+</html>
